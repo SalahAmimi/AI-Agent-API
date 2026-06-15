@@ -1,0 +1,140 @@
+package org.sid.aiagenttelegrambot2.telegram;
+
+import jakarta.annotation.PostConstruct;
+import org.sid.aiagenttelegrambot2.agents.AIAgent;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.content.Media;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.UrlResource;
+import org.springframework.stereotype.Component;
+import org.springframework.util.MimeTypeUtils;
+import org.telegram.telegrambots.bots.TelegramLongPollingBot;
+import org.telegram.telegrambots.meta.TelegramBotsApi;
+import org.telegram.telegrambots.meta.api.methods.ActionType;
+import org.telegram.telegrambots.meta.api.methods.GetFile;
+import org.telegram.telegrambots.meta.api.methods.send.SendChatAction;
+import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
+import org.telegram.telegrambots.meta.api.objects.File;
+import org.telegram.telegrambots.meta.api.objects.PhotoSize;
+import org.telegram.telegrambots.meta.api.objects.Update;
+import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
+import org.telegram.telegrambots.updatesreceivers.DefaultBotSession;
+
+import java.net.MalformedURLException;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
+
+@Component
+public class TelegramBot extends TelegramLongPollingBot {
+
+    @Value("${telegram.api.key}")
+    private String telegramBotToken;
+    private AIAgent aiAgent;
+
+    public TelegramBot(AIAgent aiAgent){
+        this.aiAgent = aiAgent;
+    }
+
+//    @PostConstruct
+//    public void registerTelegramBot()  {
+//        try {
+//            TelegramBotsApi telegramBotsApi = new TelegramBotsApi(DefaultBotSession.class);
+//            System.err.println("000000000000000000000000000000000000000");
+//            System.out.println("TOKEN LENGTH = " + telegramBotToken.length());
+//        } catch (TelegramApiException e) {
+//            throw new RuntimeException(e);
+//        }
+//    }
+
+    @PostConstruct
+    public void registerTelegramBot() {
+        try {
+            System.out.println("Registering bot...");
+
+            TelegramBotsApi telegramBotsApi =
+                    new TelegramBotsApi(DefaultBotSession.class);
+
+            telegramBotsApi.registerBot(this);
+
+            System.out.println("Bot registered successfully");
+
+        } catch (TelegramApiException e) {
+            e.printStackTrace();
+        }
+    }
+
+
+    @Override
+    public void onUpdateReceived(Update telegramRequest) {
+        System.err.println("***************************************************");
+        try {
+            if (!telegramRequest.hasMessage()) return;
+            String messageText = telegramRequest.getMessage().getText();
+            System.err.println("----------------------------> "+ messageText);
+            Long chatId = telegramRequest.getMessage().getChatId();
+            List<PhotoSize> photos =new ArrayList<>();
+            List<Media> mediaList = new ArrayList<>();
+            String caption = null;
+            if(photos!=null){
+                caption = telegramRequest.getMessage().getCaption();
+                if(caption == null)
+                    caption = "What do you see in this Image";
+
+                for (PhotoSize ps: photos){
+                    String fileId = ps.getFileId();
+                    GetFile getFile = new GetFile();
+                    getFile.setFileId(fileId);
+                    File file = execute(getFile);
+                    String filePath = file.getFilePath();
+                    String textUrl = "https://api.telegram.org/file/bot"
+                            + getBotToken() +"/" + filePath;
+                    URL fileUrl = new URL(textUrl);
+                    mediaList.add(Media.builder()
+                                    .id(fileId)
+                                    .mimeType(MimeTypeUtils.ALL)
+                                    .data(new UrlResource(fileUrl))
+                            .build());
+
+                }
+            }
+
+            String query = messageText!=null ? messageText : caption;
+            UserMessage userMessage = UserMessage.builder()
+                    .text(query)
+                    .media(mediaList)
+                    .build();
+
+            sendTypingQuestion(chatId);
+            String answer = aiAgent.askAgent(new Prompt(userMessage));
+            sendTextMessage(chatId, answer);
+        }catch (TelegramApiException e){
+            throw new RuntimeException(e);
+        } catch (MalformedURLException e) {
+            throw new RuntimeException(e);
+        }
+
+    }
+
+    @Override
+    public String getBotUsername() {
+        return "HelloFather201Bot";
+    }
+
+    public String getBotToken(){
+        return telegramBotToken;
+    }
+
+    private void sendTextMessage(long chatId, String text) throws TelegramApiException{
+        SendMessage sendMessage = new SendMessage(String.valueOf(chatId), text);
+        execute(sendMessage);
+    }
+
+    private void  sendTypingQuestion(long chatId) throws TelegramApiException {
+        SendChatAction sendChatAction = new SendChatAction();
+        sendChatAction.setChatId(String.valueOf(chatId));
+        sendChatAction.setAction(ActionType.TYPING);
+        execute(sendChatAction);
+    }
+}
